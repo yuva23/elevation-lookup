@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mini Elevation Lookup (No Login)</title>
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <style>
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    #app { display: grid; grid-template-columns: 320px 1fr; height: 100%; }
+    #panel { padding: 12px; border-right: 1px solid #e5e5e5; overflow: auto; }
+    #map { height: 100%; }
+    .label { font-size: 12px; color: #555; }
+    input[type="number"] { width: 100%; padding: 6px; margin: 4px 0 8px; }
+    button { padding: 8px 10px; border: 1px solid #ccc; background: #fafafa; cursor: pointer; }
+    button:hover { background: #f0f0f0; }
+    .result { margin-top: 10px; padding: 10px; background: #f7fbff; border: 1px solid #dbeafe; border-radius: 6px; }
+    .small { color: #666; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="panel">
+      <h2>Elevation Lookup</h2>
+      <div class="small">Click the map or enter coordinates, then press Lookup.</div>
+      <div style="margin-top:12px;">
+        <div class="label">Latitude</div>
+        <input id="lat" type="number" step="any" placeholder="e.g., 27.9506" />
+        <div class="label">Longitude</div>
+        <input id="lng" type="number" step="any" placeholder="e.g., -82.4572" />
+        <button id="btnLookup">Lookup</button>
+      </div>
+      <div class="result" id="resultBox" style="display:none;"></div>
+      <div class="small" style="margin-top: 12px;">Source: USGS 3DEP ImageServer</div>
+    </div>
+    <div id="map"></div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <script>
+    // Public USGS 3DEP ImageServer base (no auth)
+    const IMAGE_SERVER = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer';
+
+    // Initialize map (centered roughly on Florida)
+    const map = L.map('map').setView([28.3, -82.2], 6);
+
+    // OpenStreetMap basemap (no API key)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    let marker = null;
+
+    function metersToFeet(m) { return m * 3.280839895; }
+
+    async function getElevation(lat, lng) {
+      // ImageServer getSamples requires geometry as x,y in the service's spatial reference.
+      // This service is in WGS84, so we can pass lon,lat directly.
+      const url = new URL(IMAGE_SERVER + '/getSamples');
+      url.searchParams.set('f', 'json');
+      url.searchParams.set('geometry', `${lng},${lat}`); // x,y = lon,lat
+      url.searchParams.set('geometryType', 'esriGeometryPoint');
+      url.searchParams.set('sampleCount', '1');
+      url.searchParams.set('returnFirstValueOnly', 'true');
+
+      const resp = await fetch(url.toString());
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+
+      // Response format: { samples: [ { value: <number|string>, ... } ] }
+      if (!data.samples || !data.samples.length) throw new Error('No sample returned');
+      const value = Number(data.samples[0].value);
+      if (Number.isNaN(value)) throw new Error('Invalid value');
+      return value; // meters
+    }
+
+    function showResult(lat, lng, elevMeters) {
+      const elevFeet = metersToFeet(elevMeters);
+      if (marker) { map.removeLayer(marker); }
+      marker = L.marker([lat, lng]).addTo(map);
+      marker.bindPopup(`<b>Elevation</b><br>${elevMeters.toFixed(2)} m (${elevFeet.toFixed(1)} ft)`).openPopup();
+
+      const box = document.getElementById('resultBox');
+      box.style.display = 'block';
+      box.innerHTML = `
+        <div><b>Lat:</b> ${lat.toFixed(6)}</div>
+        <div><b>Lng:</b> ${lng.toFixed(6)}</div>
+        <div style="margin-top:6px"><b>Elevation:</b> ${elevMeters.toFixed(2)} m (${elevFeet.toFixed(1)} ft)</div>
+      `;
+    }
+
+    async function handleLookup(lat, lng) {
+      try {
+        const elev = await getElevation(lat, lng);
+        showResult(lat, lng, elev);
+      } catch (err) {
+        alert('Lookup failed: ' + err.message);
+      }
+    }
+
+    // Map click handler
+    map.on('click', (e) => {
+      const { lat, lng } = e.latlng;
+      document.getElementById('lat').value = lat.toFixed(6);
+      document.getElementById('lng').value = lng.toFixed(6);
+      handleLookup(lat, lng);
+    });
+
+    // Button handler (manual lat/lng)
+    document.getElementById('btnLookup').addEventListener('click', () => {
+      const lat = parseFloat(document.getElementById('lat').value);
+      const lng = parseFloat(document.getElementById('lng').value);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        map.setView([lat, lng], Math.max(map.getZoom(), 12));
+        handleLookup(lat, lng);
+      } else {
+        alert('Please enter valid numeric coordinates.');
+      }
+    });
+  </script>
+</body>
+</html>
